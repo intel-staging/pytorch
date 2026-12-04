@@ -36,6 +36,10 @@ add_executable(XpuptiPMSamplesTest XpuptiPMSamplesTest.cpp)
 target_link_libraries(XpuptiPMSamplesTest PRIVATE ${LINK_LIBRARIES})
 gtest_discover_tests(XpuptiPMSamplesTest)
 
+add_executable(XpuptiPMSamplingProfilerTest XpuptiPMSamplingProfilerTest.cpp)
+target_link_libraries(XpuptiPMSamplingProfilerTest PRIVATE ${LINK_LIBRARIES})
+gtest_discover_tests(XpuptiPMSamplingProfilerTest)
+
 include(ExternalProject)
 
 # The compute translation unit contains SYCL device code and must be built by

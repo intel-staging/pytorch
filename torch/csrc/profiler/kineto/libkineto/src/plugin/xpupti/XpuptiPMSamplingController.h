@@ -29,24 +29,38 @@ struct XpuptiPMSamplingConfig {
   std::vector<XpuDeviceUuid> torchDevices;
 };
 
+class IXpuptiPMSamplingController {
+ public:
+  virtual ~IXpuptiPMSamplingController() = default;
+
+  [[nodiscard]] virtual bool prepare() = 0;
+  virtual void start() = 0;
+  [[nodiscard]] virtual bool stop() = 0;
+  virtual void pause() = 0;
+  virtual void resume() = 0;
+  [[nodiscard]] virtual std::vector<XpuptiPMSample> takeSamples() = 0;
+  [[nodiscard]] virtual const std::vector<std::string>& metricNames() const = 0;
+  [[nodiscard]] virtual int32_t deviceId() const = 0;
+};
+
 // Time-based hardware metric sampling of one XPU device through PTI 1.3 or
 // newer.
-class XpuptiPMSamplingController final {
+class XpuptiPMSamplingController final : public IXpuptiPMSamplingController {
  public:
   explicit XpuptiPMSamplingController(XpuptiPMSamplingConfig config);
   XpuptiPMSamplingController(const XpuptiPMSamplingController&) = delete;
   XpuptiPMSamplingController& operator=(const XpuptiPMSamplingController&) =
       delete;
-  ~XpuptiPMSamplingController();
+  ~XpuptiPMSamplingController() override;
 
-  [[nodiscard]] bool prepare();
-  void start();
-  [[nodiscard]] bool stop();
-  void pause();
-  void resume();
-  [[nodiscard]] std::vector<XpuptiPMSample> takeSamples();
-  [[nodiscard]] const std::vector<std::string>& metricNames() const;
-  [[nodiscard]] int32_t deviceId() const;
+  [[nodiscard]] bool prepare() override;
+  void start() override;
+  [[nodiscard]] bool stop() override;
+  void pause() override;
+  void resume() override;
+  [[nodiscard]] std::vector<XpuptiPMSample> takeSamples() override;
+  [[nodiscard]] const std::vector<std::string>& metricNames() const override;
+  [[nodiscard]] int32_t deviceId() const override;
   // Why prepare() refused to sample, if it did.
   [[nodiscard]] const std::string& refusal() const;
 

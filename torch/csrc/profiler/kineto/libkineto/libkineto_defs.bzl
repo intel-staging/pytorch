@@ -140,6 +140,7 @@ XPUPTI_SRCS = [
     "src/plugin/xpupti/XpuptiDevices.cpp",
     "src/plugin/xpupti/XpuptiPMSamples.cpp",
     "src/plugin/xpupti/XpuptiPMSamplingController.cpp",
+    "src/plugin/xpupti/XpuptiPMSamplingProfiler.cpp",
     "src/plugin/xpupti/XpuptiProfilerMacros.cpp",
     "src/plugin/xpupti/XpuptiScopeProfilerApi.cpp",
     "src/plugin/xpupti/XpuptiScopeProfilerConfig.cpp",
