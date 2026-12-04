@@ -64,6 +64,15 @@ XpuptiPMSamplingController::XpuptiPMSamplingController(
       interval_(config_.samplingInterval.value_or(kDefaultSamplingInterval)) {}
 
 XpuptiPMSamplingController::~XpuptiPMSamplingController() {
+  // Disabling has to happen even if stopping failed, or metrics stay enabled
+  // for the rest of the process.
+  try {
+    if (collecting_) {
+      XPUPTI_CALL(ptiMetricsStopCollection(device_));
+    }
+  } catch (const std::exception& e) {
+    LOG(WARNING) << "XPU PM sampling failed to stop: " << e.what();
+  }
 #if PTI_VERSION_AT_LEAST(1, 2)
   try {
     if (metricsEnabled_) {
@@ -201,6 +210,99 @@ void XpuptiPMSamplingController::selectMetricGroup() {
                              : fmt::format(
                                    " (without a numeric value: {})",
                                    fmt::join(nonNumeric, ", "))));
+}
+
+void XpuptiPMSamplingController::start() {
+  if (!prepared_ || collecting_) {
+    return;
+  }
+  try {
+    if (paused_) {
+      XPUPTI_CALL(ptiMetricsStartCollectionPaused(device_));
+    } else {
+      XPUPTI_CALL(ptiMetricsStartCollection(device_));
+    }
+    collecting_ = true;
+  } catch (const std::exception& e) {
+    LOG(ERROR) << "XPU PM sampling failed to start: " << e.what();
+  }
+}
+
+void XpuptiPMSamplingController::pause() {
+  if (paused_) {
+    return;
+  }
+  if (!collecting_) {
+    paused_ = true;
+    return;
+  }
+  try {
+    XPUPTI_CALL(ptiMetricsPauseCollection(device_));
+    paused_ = true;
+  } catch (const std::exception& e) {
+    LOG(ERROR) << "XPU PM sampling failed to pause: " << e.what();
+  }
+}
+
+void XpuptiPMSamplingController::resume() {
+  if (!paused_) {
+    return;
+  }
+  if (!collecting_) {
+    paused_ = false;
+    return;
+  }
+  try {
+    XPUPTI_CALL(ptiMetricsResumeCollection(device_));
+    paused_ = false;
+  } catch (const std::exception& e) {
+    LOG(ERROR) << "XPU PM sampling failed to resume: " << e.what();
+  }
+}
+
+bool XpuptiPMSamplingController::stop() {
+  if (!collecting_) {
+    return false;
+  }
+  try {
+    // Until the collection is stopped, the destructor still has to stop it.
+    XPUPTI_CALL(ptiMetricsStopCollection(device_));
+  } catch (const std::exception& e) {
+    LOG(ERROR) << "XPU PM sampling failed to stop: " << e.what();
+    return false;
+  }
+  collecting_ = false;
+  paused_ = false;
+  try {
+    readSamples();
+  } catch (const std::exception& e) {
+    LOG(ERROR) << "XPU PM sampling failed to read the samples: " << e.what();
+    samples_.clear();
+  }
+  return true;
+}
+
+void XpuptiPMSamplingController::readSamples() {
+  uint32_t count = 0;
+  const pti_result result =
+      ptiMetricsGetCalculatedData(device_, group_, nullptr, &count);
+  // The first sample arrives a few milliseconds after the start, so a shorter
+  // trace has none.
+  if (result == PTI_ERROR_METRICS_NO_DATA_COLLECTED) {
+    samples_.clear();
+    return;
+  }
+  XPUPTI_CALL(result);
+  std::vector<pti_value_t> values(count);
+  XPUPTI_CALL(
+      ptiMetricsGetCalculatedData(device_, group_, values.data(), &count));
+  // PTI may have filled fewer values than it first counted.
+  values.resize(std::min<size_t>(count, values.size()));
+  samples_ = buildXpuptiPMSamples(values, layout_, interval_);
+}
+
+std::vector<XpuptiPMSample> XpuptiPMSamplingController::takeSamples() {
+  return std::exchange(samples_, {});
 }
 
 const std::vector<std::string>& XpuptiPMSamplingController::metricNames()

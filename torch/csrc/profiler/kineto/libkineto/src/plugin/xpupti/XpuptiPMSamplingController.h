@@ -40,6 +40,11 @@ class XpuptiPMSamplingController final {
   ~XpuptiPMSamplingController();
 
   [[nodiscard]] bool prepare();
+  void start();
+  [[nodiscard]] bool stop();
+  void pause();
+  void resume();
+  [[nodiscard]] std::vector<XpuptiPMSample> takeSamples();
   [[nodiscard]] const std::vector<std::string>& metricNames() const;
   [[nodiscard]] int32_t deviceId() const;
   // Why prepare() refused to sample, if it did.
@@ -48,6 +53,7 @@ class XpuptiPMSamplingController final {
  private:
   void selectDevice();
   void selectMetricGroup();
+  void readSamples();
 
   XpuptiPMSamplingConfig config_;
   std::chrono::nanoseconds interval_;
@@ -57,6 +63,10 @@ class XpuptiPMSamplingController final {
   std::string refusal_;
   bool metricsEnabled_{false};
   bool prepared_{false};
+  bool collecting_{false};
+  // Also set by a pause before the start, so that collection starts paused.
+  bool paused_{false};
+  std::vector<XpuptiPMSample> samples_;
 };
 
 } // namespace KINETO_NAMESPACE

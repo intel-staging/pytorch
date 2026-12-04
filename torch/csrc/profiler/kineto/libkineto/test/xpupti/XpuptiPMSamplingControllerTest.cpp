@@ -8,14 +8,20 @@
 #include "src/plugin/xpupti/XpuptiPMSamplingController.h"
 #include "src/plugin/xpupti/XpuptiProfilerMacros.h"
 #include "src/plugin/xpupti/XpuptiSyclDevices.h"
+#include "test/xpupti/compute/XpuptiScopeProfilerCompute.h"
+
+#include <pti/pti_view.h>
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <fstream>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace KN = KINETO_NAMESPACE;
@@ -147,4 +153,55 @@ TEST_F(XpuptiPMSamplingControllerTest, RefusesAnIntervalPtiCannotTake) {
   EXPECT_FALSE(controller.prepare());
   EXPECT_TRUE(contains(controller.refusal(), "sampling interval"))
       << controller.refusal();
+}
+
+TEST_F(XpuptiPMSamplingControllerTest, SamplesFallInsideTheCollectionWindow) {
+  KN::XpuptiPMSamplingController controller(
+      {0, {"GpuTime", "XVE_ACTIVE"}, kInterval});
+  ASSERT_TRUE(controller.prepare()) << controller.refusal();
+  const auto before = static_cast<int64_t>(ptiViewGetTimestamp());
+  controller.start();
+  ComputeOnXpu(256, 20);
+  // The first sample arrives a few milliseconds after the start.
+  std::this_thread::sleep_for(std::chrono::milliseconds{20});
+  ASSERT_TRUE(controller.stop());
+  const auto after = static_cast<int64_t>(ptiViewGetTimestamp());
+
+  const auto samples = controller.takeSamples();
+  ASSERT_FALSE(samples.empty());
+  const int64_t interval =
+      std::chrono::duration_cast<std::chrono::nanoseconds>(kInterval).count();
+  // A sample covers the interval before its timestamp, which for the first
+  // one can reach back before the start.
+  EXPECT_GE(samples.front().startTime, before - interval);
+  EXPECT_LE(samples.back().endTime, after);
+  std::vector<int64_t> durations;
+  for (size_t i = 0; i < samples.size(); ++i) {
+    durations.push_back(samples[i].endTime - samples[i].startTime);
+    EXPECT_GT(durations.back(), 0);
+    EXPECT_EQ(samples[i].values.size(), 2);
+    if (i > 0) {
+      // In order and not overlapping, within the error of PTI's clock
+      // conversion; a sample PTI dropped leaves a gap.
+      EXPECT_GE(samples[i].startTime, samples[i - 1].endTime - 1'000);
+    }
+  }
+  // Reports the hardware triggers itself, e.g. at a context switch, end some
+  // samples off the interval, and the hardware rounds the interval to a power
+  // of two of timer ticks, so only the typical sample is near it.
+  std::ranges::nth_element(durations, durations.begin() + durations.size() / 2);
+  const int64_t median = durations[durations.size() / 2];
+  EXPECT_GE(median, interval / 2);
+  EXPECT_LE(median, interval * 2);
+}
+
+TEST_F(XpuptiPMSamplingControllerTest, StartsPausedIfPausedBeforeTheStart) {
+  KN::XpuptiPMSamplingController controller({0, {"GpuTime"}, kInterval});
+  ASSERT_TRUE(controller.prepare()) << controller.refusal();
+  controller.pause();
+  controller.start();
+  ComputeOnXpu(256, 20);
+  std::this_thread::sleep_for(std::chrono::milliseconds{20});
+  ASSERT_TRUE(controller.stop());
+  EXPECT_TRUE(controller.takeSamples().empty());
 }
