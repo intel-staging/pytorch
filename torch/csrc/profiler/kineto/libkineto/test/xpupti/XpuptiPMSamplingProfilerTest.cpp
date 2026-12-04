@@ -7,8 +7,11 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cstdint>
 #include <memory>
+#include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -81,6 +84,30 @@ class MockXpuptiPMSamplingController final
   std::vector<std::string> metricNames_;
   std::vector<XpuptiPMSample> samples_;
 };
+
+// A profiler whose sessions get a mock controller; counts how many it made
+// and keeps the configuration of the last one.
+struct ProfilerWithMock {
+  int controllersMade{0};
+  bool prepareResult{true};
+  std::optional<XpuptiPMSamplingConfig> lastConfig;
+  XpuptiPMSamplingProfiler profiler{[this](const XpuptiPMSamplingConfig& c) {
+    ++controllersMade;
+    lastConfig = c;
+    auto controller = std::make_unique<MockXpuptiPMSamplingController>(
+        c.deviceId, c.metricNames, std::vector<XpuptiPMSample>{});
+    controller->prepareResult = prepareResult;
+    return controller;
+  }};
+};
+
+const std::set<ActivityType> kHardwareCounters{ActivityType::HARDWARE_COUNTERS};
+
+std::unique_ptr<Config> parseConfig(const std::string& text) {
+  auto config = std::make_unique<Config>();
+  config->parse(text);
+  return config;
+}
 
 } // namespace
 
@@ -204,4 +231,67 @@ TEST(XpuptiPMSamplingSessionTest, InactiveStopDoesNotBuildTrace) {
   EXPECT_EQ(controllerPtr->stopCalls, 1);
   EXPECT_EQ(controllerPtr->takeSamplesCalls, 0);
   EXPECT_EQ(session.getTraceBuffer(), nullptr);
+}
+
+TEST(XpuptiPMSamplingProfilerTest, CreatesASessionForAValidRequest) {
+  ProfilerWithMock mock;
+  EXPECT_NE(
+      mock.profiler.configure(
+          kHardwareCounters,
+          *parseConfig("PERFORMANCE_METRICS=XVE_ACTIVE,GpuTime\n"
+                       "PERFORMANCE_METRICS_DEVICE_ID=2\n"
+                       "PERFORMANCE_METRICS_SAMPLING_INTERVAL_MS=0.5")),
+      nullptr);
+  EXPECT_EQ(mock.controllersMade, 1);
+  ASSERT_TRUE(mock.lastConfig.has_value());
+  EXPECT_EQ(mock.lastConfig->deviceId, 2);
+  EXPECT_EQ(
+      mock.lastConfig->metricNames,
+      (std::vector<std::string>{"XVE_ACTIVE", "GpuTime"}));
+  EXPECT_EQ(
+      mock.lastConfig->samplingInterval,
+      std::chrono::nanoseconds{std::chrono::microseconds{500}});
+}
+
+TEST(XpuptiPMSamplingProfilerTest, NeedsMetrics) {
+  ProfilerWithMock mock;
+  EXPECT_EQ(
+      mock.profiler.configure(
+          kHardwareCounters, *parseConfig("PERFORMANCE_METRICS_DEVICE_ID=0")),
+      nullptr);
+  EXPECT_EQ(mock.controllersMade, 0);
+}
+
+TEST(XpuptiPMSamplingProfilerTest, NeedsADevice) {
+  ProfilerWithMock mock;
+  EXPECT_EQ(
+      mock.profiler.configure(
+          kHardwareCounters, *parseConfig("PERFORMANCE_METRICS=XVE_ACTIVE")),
+      nullptr);
+  EXPECT_EQ(mock.controllersMade, 0);
+}
+
+TEST(XpuptiPMSamplingProfilerTest, RefusesToRunWithScopeProfiler) {
+  ProfilerWithMock mock;
+  const std::set<ActivityType> activities{
+      ActivityType::CONCURRENT_KERNEL, ActivityType::XPU_SCOPE_PROFILER};
+  EXPECT_EQ(
+      mock.profiler.configure(
+          activities,
+          *parseConfig("PERFORMANCE_METRICS=XVE_ACTIVE\n"
+                       "PERFORMANCE_METRICS_DEVICE_ID=0")),
+      nullptr);
+  EXPECT_EQ(mock.controllersMade, 0);
+}
+
+TEST(XpuptiPMSamplingProfilerTest, DropsASessionThatFailsToPrepare) {
+  ProfilerWithMock mock;
+  mock.prepareResult = false;
+  EXPECT_EQ(
+      mock.profiler.configure(
+          kHardwareCounters,
+          *parseConfig("PERFORMANCE_METRICS=XVE_ACTIVE\n"
+                       "PERFORMANCE_METRICS_DEVICE_ID=0")),
+      nullptr);
+  EXPECT_EQ(mock.controllersMade, 1);
 }

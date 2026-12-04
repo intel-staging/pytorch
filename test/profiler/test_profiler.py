@@ -2473,7 +2473,8 @@ torch.ones(10) * 2
     )
     def test_performance_metrics_device_of_traced_backend(self, activity, device_type):
         """The metrics device is the current device of the traced backend; a
-        backend without an in-tree sampler gets the config, and a warning."""
+        backend without an in-tree sampler (neither CUDA nor XPU) gets the
+        config, and a warning."""
         device_type = device_type or torch._C._get_privateuse1_backend_name()
         p = self._profile_with_metrics(activity)
         device_module = MagicMock()
@@ -2487,7 +2488,7 @@ torch.ones(10) * 2
             {"PERFORMANCE_METRICS": "metric_a", "PERFORMANCE_METRICS_DEVICE_ID": "2"},
         )
         unsampled = [m for m in caught if "time-based sampling" in m]
-        self.assertEqual(len(unsampled), 0 if device_type == "cuda" else 1)
+        self.assertEqual(len(unsampled), 0 if device_type in ("cuda", "xpu") else 1)
 
     @parametrize(
         "unavailable",

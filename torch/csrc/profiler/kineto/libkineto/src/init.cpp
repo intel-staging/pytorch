@@ -25,6 +25,7 @@
 #ifdef HAS_XPUPTI
 #include "plugin/xpupti/XpuptiActivityApi.h"
 #include "plugin/xpupti/XpuptiActivityProfiler.h"
+#include "plugin/xpupti/XpuptiPMSamplingProfiler.h"
 #include "plugin/xpupti/XpuptiScopeProfilerConfig.h"
 #endif
 #include "libkineto.h"
@@ -116,6 +117,9 @@ void libkineto_register(bool cpuOnly) {
       api.registerProfilerFactory([]() -> std::unique_ptr<IActivityProfiler> {
         XpuptiScopeProfilerConfig::registerFactory();
         return std::make_unique<XPUActivityProfiler>();
+      });
+      api.registerProfilerFactory([]() -> std::unique_ptr<IActivityProfiler> {
+        return std::make_unique<XpuptiPMSamplingProfiler>();
       });
     }
 #endif // HAS_XPUPTI

@@ -422,7 +422,9 @@ void initPythonBindings(PyObject* module) {
           "the default XPU activities; list the desired activity type names "
           "alongside the metrics to keep tracing them, e.g. "
           "``{ProfilerActivity.XPU: [\"CONCURRENT_KERNEL\", \"XPU_RUNTIME\", "
-          "\"GpuTime\"]}``.")
+          "\"GpuTime\"]}``. To sample the counters over time instead, use "
+          "``ProfilerActivityConfig`` with a ``PerformanceMetricsConfig``; "
+          "combining the two raises ``ValueError``.")
       .value("MTIA", ActivityType::MTIA, "MTIA device activity.")
       .value(
           "CUDA",

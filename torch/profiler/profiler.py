@@ -178,18 +178,19 @@ class PerformanceMetricsConfig(_ProfilerExtensionConfig):
 
     Args:
         metric_names (list[str]): Backend-specific hardware metric names to collect.
-        sampling_interval_ms (float, optional): CUDA PM-sampling interval in
+        sampling_interval_ms (float, optional): Sampling interval in
             milliseconds. Defaults to 1 millisecond.
         lookback_window_ms (float, optional): CUDA PM-sampling look-back window
             in milliseconds. This bounds the recent sample history retained for
             decoding; the capacity is the look-back window divided by the
-            sampling interval. Defaults to 10 seconds.
+            sampling interval. Defaults to 10 seconds. It has no effect on XPU,
+            which keeps the samples of the whole trace.
 
     Metrics are sampled on the current device of the device backend the trace
     profiles, which is the first of CUDA, XPU, MTIA, HPU and PrivateUse1 among
     the activities. Attach the config to that backend's group or to the CPU
-    group. The in-tree sampler is CUPTI's, on CUDA; for another backend the
-    config is passed on to Kineto. A warning is issued when:
+    group. The in-tree samplers are CUPTI's, on CUDA, and PTI's, on XPU; for
+    another backend the config is passed on to Kineto. A warning is issued when:
 
     * the config is in more than one group; their entries are merged, the
       last group's values winning,
@@ -199,6 +200,20 @@ class PerformanceMetricsConfig(_ProfilerExtensionConfig):
     * the config is in the group of a backend that is not traced.
 
     With a ``CuspyConfig``, only the CUDA group's config is used.
+
+    On XPU, sampling needs PTI 1.3 or newer and access to the GPU performance
+    counters (``perf_stream_paranoid``/``observation_paranoid`` set to ``0``;
+    drivers that cannot enable metrics at run time also need
+    ``ZET_ENABLE_METRICS=1``). All metric names must come from one time-based
+    metric group, the interval can be at most 4294 milliseconds and the
+    hardware rounds it, and a device split into sub-devices
+    (``ZE_FLAT_DEVICE_HIERARCHY=COMPOSITE``) cannot be sampled; a request that
+    breaks one of these is logged as an error and samples nothing. The samples
+    are kept until the trace stops, so their memory grows with the trace
+    length over the interval. The first sample arrives a few milliseconds
+    after the profiler starts, so a shorter trace has none. Combining it with
+    per-kernel XPU metrics (metric names in the activity type list), which use
+    the same hardware, raises ``ValueError``.
     """
 
     metric_names: list[str]
@@ -248,7 +263,7 @@ class ProfilerActivityConfig:
 
 
 # Device types whose in-tree Kineto plugin samples PerformanceMetricsConfig.
-_PERFORMANCE_METRICS_DEVICE_TYPES = frozenset({"cuda"})
+_PERFORMANCE_METRICS_DEVICE_TYPES = frozenset({"cuda", "xpu"})
 
 
 def _activity_device_type(activity: ProfilerActivity) -> str | None:

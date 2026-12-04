@@ -8,10 +8,14 @@
 #include "XpuptiPMSamplingProfiler.h"
 
 #include <algorithm>
+#include <set>
 #include <string>
 #include <utility>
 
 #include "ActivityType.h"
+#include "Config.h"
+#include "Logger.h"
+#include "XpuptiScopeProfilerConfig.h"
 #include "libkineto.h"
 #include "output_base.h"
 
@@ -19,6 +23,8 @@ namespace KINETO_NAMESPACE {
 namespace {
 
 const std::string kProfilerName{"XPUPTI PM Sampling"};
+const std::set<libkineto::ActivityType> kSupportedActivities{
+    libkineto::ActivityType::HARDWARE_COUNTERS};
 
 } // namespace
 
@@ -146,6 +152,76 @@ std::unique_ptr<libkineto::CpuTraceBuffer> XpuptiPMSamplingSession::
   }
 
   return buffer;
+}
+
+XpuptiPMSamplingProfiler::XpuptiPMSamplingProfiler()
+    : XpuptiPMSamplingProfiler([](const XpuptiPMSamplingConfig& config) {
+        return std::make_unique<XpuptiPMSamplingController>(config);
+      }) {}
+
+XpuptiPMSamplingProfiler::XpuptiPMSamplingProfiler(
+    ControllerFactory makeController)
+    : makeController_(std::move(makeController)) {}
+
+const std::string& XpuptiPMSamplingProfiler::name() const {
+  return kProfilerName;
+}
+
+const std::set<libkineto::ActivityType>& XpuptiPMSamplingProfiler::
+    availableActivities() const {
+  return kSupportedActivities;
+}
+
+std::unique_ptr<libkineto::IActivityProfilerSession> XpuptiPMSamplingProfiler::
+    configure(
+        const std::set<libkineto::ActivityType>& activityTypes,
+        const libkineto::Config& config) {
+  // A trace that asked for no device activity leaves the GPU alone.
+  if (!config.deviceTracingEnabled()) {
+    return nullptr;
+  }
+  const auto& metricNames = config.performanceMetricNames();
+  if (metricNames.empty()) {
+    return nullptr;
+  }
+
+  const auto deviceId = config.performanceMetricsDeviceId();
+  if (deviceId < 0) {
+    LOG(WARNING) << "XPU PM sampling requires a nonnegative "
+                    "PERFORMANCE_METRICS_DEVICE_ID";
+    return nullptr;
+  }
+
+  // Both collections use the same hardware metric domain, and when they run
+  // together the per-kernel results come back empty without an error.
+  if (activityTypes.contains(libkineto::ActivityType::XPU_SCOPE_PROFILER)) {
+    LOG(ERROR) << "XPU PM sampling cannot run together with the XPU scope "
+                  "profiler (per-kernel metrics); not sampling";
+    return nullptr;
+  }
+
+  const XpuptiPMSamplingConfig pmConfig{
+      deviceId,
+      metricNames,
+      config.performanceMetricsSamplingInterval(),
+      XpuptiScopeProfilerConfig::torchDeviceUuids(config)};
+  auto session =
+      std::make_unique<XpuptiPMSamplingSession>(makeController_(pmConfig));
+  if (!session->prepare()) {
+    return nullptr;
+  }
+  return session;
+}
+
+std::unique_ptr<libkineto::IActivityProfilerSession> XpuptiPMSamplingProfiler::
+    configure(
+        int64_t /*startTimeMs*/,
+        int64_t /*durationMs*/,
+        const std::set<libkineto::ActivityType>& activityTypes,
+        const libkineto::Config& config) {
+  // The parent profiler drives collection through start() and stop(), so the
+  // timing arguments are not needed.
+  return configure(activityTypes, config);
 }
 
 } // namespace KINETO_NAMESPACE

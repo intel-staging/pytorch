@@ -13,6 +13,7 @@
 #include <ATen/detail/MTIAHooksInterface.h>
 #include <c10/core/DeviceType.h>
 #include <c10/util/Exception.h>
+#include <c10/util/StringUtil.h>
 #include <c10/util/env.h>
 
 namespace torch {
@@ -450,6 +451,17 @@ void prepareTrace(
       k_activities.insert(
           request.activity_types.begin(), request.activity_types.end());
       if (!request.metrics.empty()) {
+        // Kineto will not sample over time next to per-kernel metrics (see
+        // XpuptiPMSamplingProfiler::configure); fail here, where it is seen.
+        const auto sampling = profiler_extensions.find("PERFORMANCE_METRICS");
+        TORCH_CHECK_VALUE(
+            sampling == profiler_extensions.end() || sampling->second.empty(),
+            "XPU hardware metrics per kernel cannot be combined with "
+            "PerformanceMetricsConfig; these activity_types entries are not "
+            "activity types and were taken as per-kernel metric names: ",
+            c10::Join(", ", request.metrics),
+            ". Remove them from activity_types, or drop the "
+            "PerformanceMetricsConfig.");
         k_activities.insert(libkineto::ActivityType::XPU_SCOPE_PROFILER);
         // The scope profiler attaches metrics to individual kernels and needs
         // the kernel activity view to correlate them to real kernel
@@ -651,13 +663,13 @@ c10::DeviceType deviceTypeFromActivity(libkineto::ActivityType activity_type) {
     case libkineto::ActivityType::GPU_MEMSET:
     case libkineto::ActivityType::CONCURRENT_KERNEL:
     case libkineto::ActivityType::GPU_USER_ANNOTATION:
+    case libkineto::ActivityType::HARDWARE_COUNTERS:
 #if defined(USE_XPU)
       return device_type_privateuse1_or(c10::DeviceType::XPU);
 #endif
       [[fallthrough]];
     case libkineto::ActivityType::CUDA_SYNC:
     case libkineto::ActivityType::CUDA_PROFILER_RANGE:
-    case libkineto::ActivityType::HARDWARE_COUNTERS:
       return device_type_privateuse1_or(c10::DeviceType::CUDA);
     // TODO: T151322015
     case libkineto::ActivityType::MTIA_CCP_EVENTS:

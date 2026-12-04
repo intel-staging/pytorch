@@ -8,7 +8,9 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -52,6 +54,32 @@ class XpuptiPMSamplingSession final
 
   std::unique_ptr<IXpuptiPMSamplingController> controller_;
   std::unique_ptr<libkineto::CpuTraceBuffer> traceBuffer_;
+};
+
+class XpuptiPMSamplingProfiler final : public libkineto::IActivityProfiler {
+ public:
+  using ControllerFactory =
+      std::function<std::unique_ptr<IXpuptiPMSamplingController>(
+          const XpuptiPMSamplingConfig&)>;
+
+  XpuptiPMSamplingProfiler();
+  // Tests inject a controller in place of the PTI-backed one.
+  explicit XpuptiPMSamplingProfiler(ControllerFactory makeController);
+
+  [[nodiscard]] const std::string& name() const override;
+  [[nodiscard]] const std::set<libkineto::ActivityType>& availableActivities()
+      const override;
+  [[nodiscard]] std::unique_ptr<libkineto::IActivityProfilerSession> configure(
+      const std::set<libkineto::ActivityType>& activityTypes,
+      const libkineto::Config& config) override;
+  [[nodiscard]] std::unique_ptr<libkineto::IActivityProfilerSession> configure(
+      int64_t startTimeMs,
+      int64_t durationMs,
+      const std::set<libkineto::ActivityType>& activityTypes,
+      const libkineto::Config& config) override;
+
+ private:
+  ControllerFactory makeController_;
 };
 
 } // namespace KINETO_NAMESPACE

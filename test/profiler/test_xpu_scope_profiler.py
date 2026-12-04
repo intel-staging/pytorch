@@ -2,12 +2,16 @@
 
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from collections import defaultdict
 from pathlib import Path
 
 import torch
+from torch.autograd import DeviceType
+from torch.profiler import PerformanceMetricsConfig, ProfilerActivityConfig
 from torch.testing._internal.common_utils import (
     lazy_skip_if,
     preserves_unittest_skip_marks,
@@ -15,10 +19,48 @@ from torch.testing._internal.common_utils import (
     TEST_XPU,
     TestCase,
 )
-from torch.testing._internal.common_xpu import _pti_version_at_least
+from torch.testing._internal.common_xpu import _pti_version, _pti_version_at_least
 
 
 Verbose = False
+
+
+# Profiles a matmul with time-based sampling, writes the trace to argv[1] and
+# prints the device and the device types of the samples.
+_PM_SAMPLING_SCRIPT = """
+import json
+import sys
+import time
+
+import torch
+from torch.profiler import PerformanceMetricsConfig, ProfilerActivityConfig
+
+a = torch.rand([100, 200]).to("xpu")
+b = torch.rand([200, 300]).to("xpu")
+with torch.profiler.profile(
+    activities=[
+        torch.profiler.ProfilerActivity.CPU,
+        {
+            torch.profiler.ProfilerActivity.XPU: ProfilerActivityConfig(
+                profiler_configs=[
+                    PerformanceMetricsConfig(
+                        metric_names=["GpuTime", "XVE_ACTIVE"],
+                        sampling_interval_ms=0.1,
+                    )
+                ]
+            )
+        },
+    ],
+) as p:
+    torch.matmul(a, b)
+    torch.xpu.synchronize()
+    # The first sample arrives a few milliseconds after collection starts; a
+    # matmul alone ends sooner than that.
+    time.sleep(0.05)
+p.export_chrome_trace(sys.argv[1])
+device_types = {str(e.device_type) for e in p.events() if e.name == "XPUPTI PM Sampling"}
+print(json.dumps({"device": torch.xpu.current_device(), "device_types": sorted(device_types)}))
+"""
 
 
 @preserves_unittest_skip_marks()
@@ -207,6 +249,85 @@ class XpuScopeProfilerTest(TestCase):
             event.key.startswith("metrics: ") for event in p.key_averages()
         )
         self.assertEqual(count_metrics, 0)
+
+    @unittest.skipIf(not TEST_XPU, "test requires XPU")
+    def test_performance_metrics_sampling(self):
+        """PerformanceMetricsConfig samples counters over time, as on CUDA: one
+        counter track for the device, next to the default XPU activities."""
+        version = _pti_version()
+        if version is None:
+            self.skipTest("the trace does not say which PTI is loaded")
+
+        # Drivers that cannot enable metrics while the process runs need
+        # ZET_ENABLE_METRICS=1 before Level Zero starts, so the profile runs in
+        # a process of its own.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "trace.json")
+            child = subprocess.run(
+                [sys.executable, "-c", _PM_SAMPLING_SCRIPT, path],
+                env={**os.environ, "ZET_ENABLE_METRICS": "1"},
+                capture_output=True,
+                text=True,
+                timeout=600,
+            )
+            self.assertEqual(child.returncode, 0, child.stderr)
+            with open(path) as f:
+                trace = json.load(f)
+        # Kineto built against PTI older than 1.2 refuses whatever PTI it loads.
+        can_sample = (
+            version >= (1, 3, 0)
+            and "built against PTI older than 1.2" not in child.stderr
+        )
+        if can_sample and not self.required_paranoid_settings():
+            self.skipTest("paranoid settings missing")
+        summary = json.loads(child.stdout.strip().splitlines()[-1])
+
+        events = trace["traceEvents"]
+        categories = {event.get("cat") for event in events}
+        self.assertIn("kernel", categories)
+        if not can_sample:
+            # Older PTI reports samples on the GPU timer, so sampling is
+            # refused before any counter is touched; the rest is traced.
+            self.assertNotIn("hardware_counters", categories)
+            return
+        counters = [
+            event
+            for event in events
+            if event.get("ph") == "C" and event.get("cat") == "hardware_counters"
+        ]
+        # About 500 samples fit the window at 0.1 ms; samples mapped to the
+        # wrong time would mostly be trimmed away.
+        samples = [event for event in counters if event["name"] == "GpuTime"]
+        self.assertGreaterEqual(len(samples), 100)
+        self.assertEqual(
+            {event["name"] for event in counters}, {"GpuTime", "XVE_ACTIVE"}
+        )
+        for event in counters:
+            self.assertEqual(event["pid"], f"GPU {summary['device']} Counters")
+        self.assertIn("xpu_runtime", categories)
+        self.assertEqual(summary["device_types"], [str(DeviceType.XPU)])
+
+    @unittest.skipIf(not TEST_XPU, "test requires XPU")
+    def test_per_kernel_and_time_based_metrics_are_exclusive(self):
+        """Both collections use the same hardware, and the per-kernel results
+        would come back empty, so asking for both fails. Needs no metrics
+        hardware."""
+        with self.assertRaisesRegex(
+            ValueError, "cannot be combined with PerformanceMetricsConfig.*GpuTime"
+        ):
+            with torch.profiler.profile(
+                activities=[
+                    {
+                        torch.profiler.ProfilerActivity.XPU: ProfilerActivityConfig(
+                            activity_types=["GpuTime"],
+                            profiler_configs=[
+                                PerformanceMetricsConfig(metric_names=["GpuTime"])
+                            ],
+                        )
+                    }
+                ]
+            ):
+                pass
 
 
 if __name__ == "__main__":
