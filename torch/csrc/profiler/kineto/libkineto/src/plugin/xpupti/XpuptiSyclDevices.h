@@ -25,4 +25,8 @@ namespace KINETO_NAMESPACE {
 [[nodiscard]] std::vector<sycl::device> enumerateXpuDevices(
     std::span<const XpuDeviceUuid> torchDevices);
 
+// Whether the device is split into tiles, each a Level Zero sub-device
+// (ZE_FLAT_DEVICE_HIERARCHY=COMPOSITE on a multi-tile GPU).
+[[nodiscard]] bool hasSubDevices(const sycl::device& device);
+
 } // namespace KINETO_NAMESPACE

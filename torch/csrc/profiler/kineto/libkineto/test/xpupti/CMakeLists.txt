@@ -90,8 +90,7 @@ if(WIN32)
 endif()
 add_dependencies(xpupti_compute xpupti_compute_ep)
 
-# XpuptiProfilerTest and XpuptiScopeProfilerTest share an output directory,
-# so copy the library only once.
+# The SYCL tests share an output directory, so copy the library only once.
 add_custom_target(xpupti_compute_copy
   COMMAND ${CMAKE_COMMAND} -E make_directory
     "$<TARGET_FILE_DIR:XpuptiProfilerTest>"
@@ -123,3 +122,5 @@ if(XPUPTI_PTI_VERSION VERSION_LESS 1.2)
 else()
   add_sycl_test(XpuptiScopeProfilerTest.cpp)
 endif()
+add_sycl_test(XpuptiPMSamplingControllerTest.cpp
+  PROPERTIES ENVIRONMENT "ZET_ENABLE_METRICS=1")

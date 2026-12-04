@@ -97,4 +97,15 @@ std::vector<sycl::device> enumerateXpuDevices(
   return devices;
 }
 
+bool hasSubDevices(const sycl::device& device) {
+  // Splitting by affinity domain yields the tiles; compute-slice partitions
+  // are not Level Zero sub-devices.
+  const auto partitions =
+      device.get_info<sycl::info::device::partition_properties>();
+  return std::ranges::find(
+             partitions,
+             sycl::info::partition_property::partition_by_affinity_domain) !=
+      partitions.end();
+}
+
 } // namespace KINETO_NAMESPACE
